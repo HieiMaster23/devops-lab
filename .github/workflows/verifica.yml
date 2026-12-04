@@ -1,0 +1,30 @@
+# Roda a cada push: confere os scripts e se o comando lab funciona.
+name: verifica
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  scripts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: shellcheck nos scripts
+        run: |
+          shellcheck -S warning bin/lab scripts/instalar.sh lib/checa.sh modulos/*/*/*.sh
+
+      - name: o comando lab lista os exercicios
+        run: |
+          ./bin/lab lista
+          ./bin/lab enunciado docker-01 > /dev/null
+
+      - name: exercicio docker-01 resolvido passa no checar
+        run: |
+          docker run -d --name lab-web -p 8080:80 nginx:alpine
+          sleep 4
+          docker stop lab-web && docker start lab-web
+          sleep 2
+          ./bin/lab comecar docker-01 > /dev/null
+          ./bin/lab checar docker-01

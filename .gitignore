@@ -1,0 +1,8 @@
+# terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+# kubeconfig e segredos locais
+*.kubeconfig
+.env.local
+pratica/**/dados-de-teste/

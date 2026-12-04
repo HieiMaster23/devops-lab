@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# lab: o app de pratica. Le os exercicios em modulos/ e guarda o seu
+# trabalho em pratica/. E so Bash; abra e leia se quiser ver como funciona.
+set -euo pipefail
+
+RAIZ="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+MODULOS="$RAIZ/modulos"
+PRATICA="$RAIZ/pratica"
+PROGRESSO="$PRATICA/.progresso"
+DICAS_USADAS="$PRATICA/.dicas"
+
+negrito() { printf '\033[1m%s\033[0m' "$*"; }
+verde()   { printf '\033[32m%s\033[0m' "$*"; }
+amarelo() { printf '\033[33m%s\033[0m' "$*"; }
+cinza()   { printf '\033[2m%s\033[0m' "$*"; }
+erro()    { printf '\033[31merro:\033[0m %s\n' "$*" >&2; exit 1; }
+
+ajuda() {
+  cat <<EOF
+$(negrito "lab") - pratica guiada de DevOps
+
+  $(negrito "lab lista")              exercicios e o que voce ja concluiu
+  $(negrito "lab comecar") <id>       prepara a pasta do exercicio e mostra o enunciado
+  $(negrito "lab enunciado") <id>     mostra o enunciado de novo
+  $(negrito "lab checar") <id>        confere o que voce fez
+  $(negrito "lab dica") <id>          mostra a proxima dica (uma por vez)
+  $(negrito "lab solucao") <id>       mostra a solucao comentada (pede confirmacao)
+  $(negrito "lab limpar") <id>        remove containers, redes e volumes do exercicio
+  $(negrito "lab limpar tudo")        remove tudo que comeca com lab- (pede confirmacao)
+  $(negrito "lab doutor")             testa se as ferramentas estao instaladas
+  $(negrito "lab doutor --cluster")   tambem sobe e derruba um cluster kind de teste
+
+Ex.: lab comecar docker-01
+EOF
+}
+
+# Acha a pasta do exercicio pelo id (ex: docker-01 -> modulos/01-docker/docker-01-...)
+pasta_exercicio() {
+  local id="${1:-}"
+  [ -n "$id" ] || erro "faltou o id do exercicio. Veja: lab lista"
+  local achou
+  achou="$(find "$MODULOS" -mindepth 2 -maxdepth 2 -type d -name "${id}-*" | head -1)"
+  [ -n "$achou" ] || erro "nao achei o exercicio '$id'. Veja: lab lista"
+  echo "$achou"
+}
+
+# A pasta de pratica espelha a do exercicio: pratica/01-docker/docker-01-...
+pasta_pratica() {
+  local ex="$1"
+  echo "$PRATICA/$(basename "$(dirname "$ex")")/$(basename "$ex")"
+}
+
+concluido() { [ -f "$PROGRESSO" ] && grep -q "^$1 " "$PROGRESSO"; }
+
+titulo() { head -1 "$1/ENUNCIADO.md" | sed 's/^# *//'; }
+
+cmd_lista() {
+  local modulo ex id
+  for modulo in "$MODULOS"/*/; do
+    echo
+    negrito "$(head -1 "$modulo/README.md" 2>/dev/null | sed 's/^# *//')"
+    echo
+    local tem=0
+    for ex in "$modulo"*/; do
+      [ -f "$ex/ENUNCIADO.md" ] || continue
+      tem=1
+      id="$(basename "$ex" | cut -d- -f1-2)"
+      if concluido "$id"; then
+        printf '  %s %-10s %s\n' "$(verde "✓")" "$id" "$(titulo "$ex")"
+      else
+        printf '  %s %-10s %s\n' "$(cinza "·")" "$id" "$(titulo "$ex")"
+      fi
+    done
+    [ "$tem" = 1 ] || echo "  $(cinza "em breve")"
+  done
+  echo
+}
+
+mostra_enunciado() {
+  local ex="$1" pr
+  pr="$(pasta_pratica "$ex")"
+  echo
+  cat "$ex/ENUNCIADO.md"
+  echo
+  echo "$(cinza "────────────────────────────────────────")"
+  echo "Sua pasta: $(negrito "${pr#"$RAIZ/"}")"
+  echo "Quando terminar: $(negrito "lab checar $(basename "$ex" | cut -d- -f1-2)")"
+}
+
+cmd_comecar() {
+  local ex pr id
+  ex="$(pasta_exercicio "${1:-}")"
+  id="$(basename "$ex" | cut -d- -f1-2)"
+  pr="$(pasta_pratica "$ex")"
+  mkdir -p "$pr"
+  # Copia os arquivos iniciais so se a pasta ainda estiver vazia,
+  # para nunca apagar o que voce ja escreveu.
+  if [ -d "$ex/inicio" ] && [ -z "$(ls -A "$pr")" ]; then
+    cp -r "$ex/inicio/." "$pr/"
+  fi
+  if [ -x "$ex/preparar.sh" ]; then
+    echo "$(cinza "Preparando o cenario do exercicio...")"
+    (cd "$pr" && LAB_RAIZ="$RAIZ" LAB_PRATICA="$pr" LAB_ID="$id" "$ex/preparar.sh")
+  fi
+  mostra_enunciado "$ex"
+}
+
+cmd_enunciado() { mostra_enunciado "$(pasta_exercicio "${1:-}")"; }
+
+cmd_checar() {
+  local ex pr id
+  ex="$(pasta_exercicio "${1:-}")"
+  id="$(basename "$ex" | cut -d- -f1-2)"
+  pr="$(pasta_pratica "$ex")"
+  [ -d "$pr" ] || erro "rode antes: lab comecar $id"
+  echo
+  negrito "Checando $id: $(titulo "$ex")"
+  echo
+  if (cd "$pr" && LAB_RAIZ="$RAIZ" LAB_PRATICA="$pr" LAB_ID="$id" bash "$ex/check.sh"); then
+    if ! concluido "$id"; then
+      echo "$id $(date +%F)" >> "$PROGRESSO"
+    fi
+    echo
+    echo "  Antes de seguir, leia a explicacao completa: $(negrito "lab solucao $id")"
+    echo "  Mesmo acertando, ela mostra o porque de cada escolha."
+  fi
+}
+
+cmd_dica() {
+  local ex id usadas total
+  ex="$(pasta_exercicio "${1:-}")"
+  id="$(basename "$ex" | cut -d- -f1-2)"
+  total="$(grep -c '^## ' "$ex/DICAS.md")"
+  touch "$DICAS_USADAS"
+  usadas="$(grep -c "^$id\$" "$DICAS_USADAS" || true)"
+  if [ "$usadas" -ge "$total" ]; then
+    echo "Voce ja viu as $total dicas. Proximo passo: $(negrito "lab solucao $id")"
+    echo "Para rever todas: cat ${ex#"$RAIZ/"}/DICAS.md"
+    return
+  fi
+  local n=$((usadas + 1))
+  echo
+  # Imprime so a secao numero n (cada dica comeca com "## ").
+  awk -v n="$n" '/^## /{c++} c==n' "$ex/DICAS.md"
+  echo
+  echo "$(cinza "dica $n de $total")"
+  echo "$id" >> "$DICAS_USADAS"
+}
+
+cmd_solucao() {
+  local ex id resp
+  ex="$(pasta_exercicio "${1:-}")"
+  id="$(basename "$ex" | cut -d- -f1-2)"
+  if ! concluido "$id"; then
+    printf 'Voce ainda nao passou no checar de %s. Ver a solucao mesmo assim? [s/N] ' "$id"
+    read -r resp
+    case "$resp" in s | S | sim) ;; *) echo "Ok. Tente: lab dica $id"; return ;; esac
+  fi
+  if command -v less >/dev/null && [ -t 1 ]; then
+    less -R "$ex/SOLUCAO.md"
+  else
+    cat "$ex/SOLUCAO.md"
+  fi
+}
+
+cmd_limpar() {
+  local alvo="${1:-}"
+  if [ "$alvo" = "tudo" ]; then
+    printf 'Remover TODOS os containers, redes e volumes cujo nome comeca com lab-? [s/N] '
+    local resp
+    read -r resp
+    case "$resp" in s | S | sim) ;; *) echo "Nada removido."; return ;; esac
+    docker ps -aq --filter "name=^lab" | xargs -r docker rm -f
+    docker network ls -q --filter "name=^lab" | xargs -r docker network rm
+    docker volume ls -q --filter "name=^lab" | xargs -r docker volume rm
+    echo "Pronto. Imagens ficaram; para ver: docker images"
+    return
+  fi
+  local ex pr
+  ex="$(pasta_exercicio "$alvo")"
+  pr="$(pasta_pratica "$ex")"
+  if [ -x "$ex/limpar.sh" ]; then
+    (cd "$pr" 2>/dev/null || cd "$RAIZ"; LAB_RAIZ="$RAIZ" LAB_PRATICA="$pr" "$ex/limpar.sh")
+    echo "Limpo. Seus arquivos em ${pr#"$RAIZ/"} continuam la."
+  else
+    echo "Esse exercicio nao tem nada para limpar."
+  fi
+}
+
+cmd_doutor() {
+  local falhou=0
+  testa() {
+    local nome="$1"
+    shift
+    local saida
+    if saida="$("$@" 2>&1)"; then
+      saida="${saida%%$'\n'*}"   # so a primeira linha
+      printf '  %s %-10s %s\n' "$(verde "✓")" "$nome" "$(cinza "$saida")"
+    else
+      printf '  %s %-10s %s\n' "$(amarelo "✗")" "$nome" "nao encontrado ou com erro"
+      falhou=1
+    fi
+  }
+  echo
+  negrito "Ferramentas"
+  echo
+  testa docker    docker version --format 'cliente {{.Client.Version}}, servidor {{.Server.Version}}'
+  testa compose   docker compose version --short
+  testa buildx    docker buildx version
+  testa kubectl   kubectl version --client
+  testa kind      kind version
+  testa helm      helm version --short
+  testa terraform terraform version
+  testa ansible   ansible --version
+  testa argocd    argocd version --client --short
+  testa hadolint  hadolint --version
+  testa jq        jq --version
+  echo
+  negrito "Docker funcionando de verdade"
+  echo
+  testa "run" docker run --rm alpine:3.20 echo "container rodou e saiu"
+  echo
+  negrito "Recursos desta maquina"
+  echo
+  echo "  CPUs: $(nproc)   Memoria: $(free -h | awk '/Mem:/{print $2}')   Disco livre: $(df -h "$RAIZ" | awk 'NR==2{print $4}')"
+
+  if [ "${1:-}" = "--cluster" ]; then
+    echo
+    negrito "Cluster kind de teste (leva 1 a 3 minutos)"
+    echo
+    if kind create cluster --name lab-teste --wait 180s; then
+      kubectl get nodes
+      kind delete cluster --name lab-teste
+      echo "  $(verde "✓") kind sobe e responde"
+    else
+      echo "  $(amarelo "✗") o cluster nao subiu"
+      kind delete cluster --name lab-teste >/dev/null 2>&1 || true
+      falhou=1
+    fi
+  fi
+  echo
+  if [ "$falhou" = 0 ]; then
+    echo "$(verde "Tudo pronto.") Comece com: lab lista"
+  else
+    echo "Algo faltou. Rode $(negrito "bash scripts/instalar.sh") e depois $(negrito "lab doutor") de novo."
+  fi
+}
+
+case "${1:-ajuda}" in
+  lista | list)            cmd_lista ;;
+  comecar | começar | start) cmd_comecar "${2:-}" ;;
+  enunciado)               cmd_enunciado "${2:-}" ;;
+  checar | check)          cmd_checar "${2:-}" ;;
+  dica | hint)             cmd_dica "${2:-}" ;;
+  solucao | solução)       cmd_solucao "${2:-}" ;;
+  limpar | reset)          cmd_limpar "${2:-}" ;;
+  doutor | doctor)         cmd_doutor "${2:-}" ;;
+  ajuda | help | -h | --help) ajuda ;;
+  *) erro "comando desconhecido: $1. Veja: lab ajuda" ;;
+esac
