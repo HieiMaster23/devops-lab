@@ -223,6 +223,16 @@ cmd_doutor() {
   negrito "Recursos desta maquina"
   echo
   echo "  CPUs: $(nproc)   Memoria: $(free -h | awk '/Mem:/{print $2}')   Disco livre: $(df -h "$RAIZ" | awk 'NR==2{print $4}')"
+  local mem_mb swap_mb
+  mem_mb="$(free -m | awk '/Mem:/{print $2}')"
+  swap_mb="$(free -m | awk '/Swap:/{print $2}')"
+  if [ "$mem_mb" -lt 1800 ] && [ "$swap_mb" -lt 1000 ]; then
+    echo "  $(amarelo "!") Menos de 2 GB de memoria e sem swap: builds (docker-04) podem"
+    echo "    morrer por falta de memoria. Crie 2 GB de swap (veja o README, secao VM)."
+  fi
+  if [ "$mem_mb" -lt 3500 ]; then
+    echo "  $(amarelo "!") Menos de 4 GB de memoria: o modulo de Kubernetes (kind) nao vai caber."
+  fi
 
   if [ "${1:-}" = "--cluster" ]; then
     echo

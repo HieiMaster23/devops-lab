@@ -53,6 +53,34 @@ Ubuntu 22.04 ou 24.04, Intel/AMD ou ARM (as instâncias Ampere da Oracle
 funcionam). Pelo menos 2 GB de memória; 4 GB para os módulos de
 Kubernetes.
 
+### Oracle Cloud no Always Free (depois do trial)
+
+Quando o trial acaba, a conta fica só com os recursos Always Free. Pela
+documentação da Oracle hoje:
+
+- **Ampere A1 (ARM)**: 2 OCPUs e 12 GB de memória no total, numa VM só ou
+  em duas de 1 OCPU. É a que serve para este laboratório, inclusive o
+  kind. Se a sua VM foi criada no trial com mais que isso, reduza o shape
+  para caber (Edit → Shape), senão a Oracle pode desligá-la. Se o lab
+  dividir a VM com outro serviço (VPN, servidor de voz), confira o
+  consumo com `free -h` e `docker stats`.
+- **AMD E2.1.Micro**: 1/8 de OCPU e 1 GB de memória. Dá para os exercícios
+  de Docker com swap (abaixo), mas não para Kubernetes.
+- **Disco**: 200 GB no total entre volumes de boot e de dados; cada VM usa
+  pelo menos uns 47 GB de boot.
+- **VM ociosa é recolhida**: se, em 7 dias, CPU (percentil 95), rede e
+  memória (só A1) ficarem abaixo de 20%, a Oracle pode recolher a VM.
+  Guarde o seu trabalho no GitHub (`pratica/`) para não depender dela.
+
+Swap de 2 GB para VMs com pouca memória (o `lab doutor` avisa quando
+falta):
+
+```bash
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
 ```bash
 git clone https://github.com/<seu-usuario>/devops-lab.git
 cd devops-lab
